@@ -1,20 +1,60 @@
-import { createFileStorage } from './file-storage.js?v=1.10.22';
-import { compactConfig, shortSignature, pruneDeletedRoomProgress, renameRoom } from './retention.js?v=1.10.22';
-import { roomScope, selectedMemoryStore, separateRoomMemory, resetRoomMemory, resetCharacterMemory, resetSharedMemory, memoryCopySources } from './memory-scope.js?v=1.10.22';
-import { createNativeReview } from './native-review.js?v=1.10.22';
-import { retryCapacityOperations, evictOldestMemories, normalizeMemoryLimit } from './memory-engine.js?v=1.10.22';
-import { availableSupportingEvidence, normalizeAliases, canonicalName, linkAlias, resolveFactNames, normalizeSupportingEvidence, addRejectedMemory } from './continuity-tools.js?v=1.10.22';
-import { applyManualKnowledgeDraft, collectedCharacterNames, sortMemoriesByCollection, removeSavedExclusions, COLLECTION_FOCUS, EXCLUSION_REASONS, normalizeCollectionPreferences, appendCollectionExclusions, saveExcludedMemory, MEMORY_KINDS, isCurrent, initializeAuto, messageSignature, memoryRequest, omissionReviewRequest, parseMemoryOperations, applyMemoryOperations, recordMemoryBatch, reconcileMemory, undoLatestMemoryBatch, memoryInjection, pruneToRecentWindow, resetRecentWindow, cleanupRequest, parseCleanupActions, applyCleanupActions, compactBulkHiddenMessages } from './memory-engine.js?v=1.10.22';
-import { RECENT_MESSAGE_LIMIT, MAX_FACTS, availableProfiles, supportsBackgroundUtility, generateUtility as rawGenerateUtility, hasTranslation, translationInput, parseTranslations, chatKey, buildChecks, packEmbedding, unpackEmbedding, rankFactsByVectors, readContradictions, parseFactCandidates, approveFact, removeFact, suggestReplacement, setKnowledge, normalizeKnowledge, newId, recentWindowStart, recentWindowProgress, isVisibleChatMessage } from './core.js?v=1.10.22';
-import { diagnostic, diagnosticError, traceDiagnostic, traceGeneration, diagnosticFetch, diagnosticReport, clearDiagnostics, subscribeDiagnostics } from './diagnostics.js?v=1.10.22';
-import { normalizeKnowledgeEvidence, KNOWLEDGE_LABELS, COMMITMENT_LABELS, commitmentState } from './core.js?v=1.10.22';
+import { createFileStorage } from './file-storage.js?v=1.10.23';
+import { compactConfig, shortSignature, pruneDeletedRoomProgress, renameRoom } from './retention.js?v=1.10.23';
+import { roomScope, selectedMemoryStore, separateRoomMemory, resetRoomMemory, resetCharacterMemory, resetSharedMemory, memoryCopySources } from './memory-scope.js?v=1.10.23';
+import { createNativeReview } from './native-review.js?v=1.10.23';
+import { retryCapacityOperations, evictOldestMemories, normalizeMemoryLimit } from './memory-engine.js?v=1.10.23';
+import { availableSupportingEvidence, normalizeAliases, canonicalName, linkAlias, resolveFactNames, normalizeSupportingEvidence, addRejectedMemory } from './continuity-tools.js?v=1.10.23';
+import { applyManualKnowledgeDraft, collectedCharacterNames, sortMemoriesByCollection, removeSavedExclusions, COLLECTION_FOCUS, EXCLUSION_REASONS, normalizeCollectionPreferences, appendCollectionExclusions, saveExcludedMemory, MEMORY_KINDS, isCurrent, initializeAuto, messageSignature, memoryRequest, omissionReviewRequest, parseMemoryOperations, applyMemoryOperations, recordMemoryBatch, reconcileMemory, undoLatestMemoryBatch, memoryInjection, pruneToRecentWindow, resetRecentWindow, cleanupRequest, parseCleanupActions, applyCleanupActions, compactBulkHiddenMessages } from './memory-engine.js?v=1.10.23';
+import { RECENT_MESSAGE_LIMIT, MAX_FACTS, availableProfiles, supportsBackgroundUtility, generateUtility as rawGenerateUtility, hasTranslation, translationInput, parseTranslations, chatKey, buildChecks, packEmbedding, unpackEmbedding, rankFactsByVectors, readContradictions, parseFactCandidates, approveFact, removeFact, suggestReplacement, setKnowledge, normalizeKnowledge, newId, recentWindowStart, recentWindowProgress, isVisibleChatMessage } from './core.js?v=1.10.23';
+import { diagnostic, diagnosticError, traceDiagnostic, traceGeneration, diagnosticFetch, diagnosticReport, clearDiagnostics, subscribeDiagnostics } from './diagnostics.js?v=1.10.23';
+import { normalizeKnowledgeEvidence, KNOWLEDGE_LABELS, COMMITMENT_LABELS, commitmentState } from './core.js?v=1.10.23';
 
-import { normalizeCollectionRanges, stripCollectionRanges } from './collection-ranges.js?v=1.10.22';
-import { captureCharacterRoomLengths, captureSharedRoomLengths } from './reset-checkpoints.js?v=1.10.22';
-import { createCollectionEventGate } from './collection-events.js?v=1.10.22';
-import { inheritBranchProgress } from './branch-progress.js?v=1.10.22';
+import { normalizeCollectionRanges, stripCollectionRanges } from './collection-ranges.js?v=1.10.23';
+import { captureCharacterRoomLengths, captureSharedRoomLengths } from './reset-checkpoints.js?v=1.10.23';
+import { createCollectionEventGate } from './collection-events.js?v=1.10.23';
+import { inheritBranchProgress } from './branch-progress.js?v=1.10.23';
 
 const NAME = 'hundredlog';
+const SCENE_CONNECTIONS = '/api/plugins/scene-reader-jev/100log/connections';
+let sceneProviders = null;
+
+async function sceneConnection(route, payload = {}, signal) {
+    return fetch(`${SCENE_CONNECTIONS}/${route}`, {
+        method: 'POST', credentials: 'same-origin', signal,
+        headers: { 'Content-Type': 'application/json', ...context().getRequestHeaders() },
+        body: JSON.stringify(payload),
+    });
+}
+
+async function refreshSceneConnections() {
+    try {
+        const response = await sceneConnection('status', {}, AbortSignal.timeout(4000));
+        if (response.status === 404) { sceneProviders = null; return; }
+        if (!response.ok) return;
+        const data = await response.json();
+        if (data.version === 1 && data.providers) sceneProviders = data.providers;
+    } catch { /* Keep the last known server connection during temporary outages. */ }
+}
+
+function sceneKeySaved(provider) {
+    return sceneProviders?.[provider]?.saved === true;
+}
+
+async function importSceneKey(provider, key) {
+    const response = await sceneConnection('import', { provider, key }, AbortSignal.timeout(30000));
+    if (!response.ok) throw new Error(`씬로그에서 키 연결을 확인하지 못했어요 (${response.status}). 기존 키는 보관했어요.`);
+    const result = await response.json();
+    if (!result.saved) throw new Error('씬로그 키 저장을 확인하지 못했어요.');
+    sceneProviders = { ...sceneProviders, [provider]: { ...sceneProviders[provider], saved: true } };
+    return result;
+}
+
+function removeMigratedKey(slot, key) {
+    if (!key) return;
+    try {
+        if (localStorage.getItem(slot)?.trim() === key) localStorage.removeItem(slot);
+    } catch { /* A verified server connection does not require browser storage access. */ }
+}
 const LEGACY_NAME = 'memorybean';
 const KEY_STORAGE = 'hundredlog.typesafeKey';
 const LEGACY_KEY_STORAGE = 'memorybean.typesafeKey';
@@ -304,7 +344,7 @@ function diagnosticSnapshot() {
     }
     try {
         snapshot.enabled = Boolean(fileStorage.ready && fileStorage.value.autoMemory);
-        snapshot.hasKey = Boolean(localStorage.getItem(KEY_STORAGE) || localStorage.getItem(LEGACY_KEY_STORAGE));
+        snapshot.hasKey = Boolean(apiKey());
     } catch { /* the report already indicates whether diagnostic storage is available */ }
     return snapshot;
 }
@@ -355,6 +395,11 @@ function jevKeyStorage(provider = jevProvider()) {
 }
 
 function apiKey(provider = jevProvider()) {
+    if (sceneKeySaved(provider)) return true;
+    return legacyJevKey(provider);
+}
+
+function legacyJevKey(provider) {
     try {
         const key = localStorage.getItem(jevKeyStorage(provider))?.trim() || '';
         return key || (provider === 'typesafe' ? localStorage.getItem(LEGACY_KEY_STORAGE)?.trim() || '' : '');
@@ -366,6 +411,11 @@ function embeddingProvider() {
 }
 
 function embeddingKey(provider = embeddingProvider()) {
+    if (sceneKeySaved(provider)) return true;
+    return legacyEmbeddingKey(provider);
+}
+
+function legacyEmbeddingKey(provider) {
     try { return localStorage.getItem(`${EMBEDDING_KEY_PREFIX}${provider}`)?.trim() || ''; } catch (diagnosticCaughtError) { diagnosticError('기타', diagnosticCaughtError, { site: 196 }); return ''; }
 }
 
@@ -481,6 +531,15 @@ async function requestEmbeddings(texts, taskType = 'RETRIEVAL_DOCUMENT', provide
     if (!key) throw new Error(`${embeddingLabel(provider)} 임베딩 키를 먼저 입력해 주세요.`);
     const clean = texts.map((text) => String(text ?? '').trim().slice(0, 6000));
     if (!clean.length || clean.some((text) => !text)) throw new Error('임베딩할 내용이 비어 있어요.');
+    if (sceneKeySaved(provider)) {
+        const response = await sceneConnection('embeddings', { provider, texts: clean, taskType }, AbortSignal.timeout(50000));
+        if (!response.ok) throw new Error(`${embeddingLabel(provider)} 씬로그 연결 오류 (${response.status})`);
+        const { vectors } = await response.json();
+        if (!Array.isArray(vectors) || vectors.length !== clean.length || vectors.some(vector => !Array.isArray(vector))) {
+            throw new Error('씬로그 임베딩 결과를 확인할 수 없어요.');
+        }
+        return vectors;
+    }
     const model = EMBEDDING_MODELS[provider];
     if (provider === 'google-ai-studio') {
         const result = await requestGoogleJson(
@@ -577,6 +636,15 @@ async function readJevResponse(response, transport, questions, job = null) {
 async function requestJevOnce(state, questions, key, job = null, provider = 'typesafe') {
     checkReviewJob(job);
     const signal = job?.controller.signal;
+    if (sceneKeySaved(provider)) {
+        let response;
+        try { response = await sceneConnection('jev', { provider, state, questions }, signal); }
+        catch {
+            checkReviewJob(job);
+            throw jevRequestError('씬로그 서버의 JEV 연결에 실패했어요.', { retryable: true });
+        }
+        return readJevResponse(response, '씬로그 플러그인', questions, job);
+    }
     const url = provider === 'nanogpt' ? 'https://nano-gpt.com/api/v1/decisions' : JEV_URL;
     const model = provider === 'nanogpt' ? 'typesafe/jev-latest' : 'jev-latest';
     const body = JSON.stringify({ model, state, questions });
@@ -1703,9 +1771,9 @@ function renderContent() {
     $id('jev-provider').disabled = working || normalGenerating;
     $id('key').placeholder = jevProvider() === 'nanogpt' ? 'NanoGPT API 키' : 'TypeSafe API 키';
     $id('key-label').textContent = jevProvider() === 'nanogpt' ? 'NanoGPT API 키' : 'TypeSafe API 키';
-    $id('key').disabled = working;
+    $id('key').disabled = working || sceneKeySaved(jevProvider());
     $id('test').disabled = working;
-    $id('clearkey').disabled = working;
+    $id('clearkey').disabled = working || sceneKeySaved(jevProvider());
     const developer = $id('developer');
     if (developer) developer.hidden = !isDeveloperUnlocked();
     if ($id('developer-memory')) {
@@ -1715,9 +1783,9 @@ function renderContent() {
         $id('injection-limit').disabled = working;
         $id('embedding-provider').value = embeddingProvider();
         $id('embedding-provider').disabled = working;
-        $id('embedding-key').disabled = working;
+        $id('embedding-key').disabled = working || sceneKeySaved(embeddingProvider());
         $id('embedding-test').disabled = working;
-        $id('embedding-clearkey').disabled = working;
+        $id('embedding-clearkey').disabled = working || sceneKeySaved(embeddingProvider());
         const coverage = embeddingCoverage(currentFacts, value?.embeddingIndex, embeddingProvider());
         $id('embedding-progress').textContent = `현재 규칙 임베딩 ${coverage.completed}/${coverage.total}개 완료${coverage.missing ? ` · ${coverage.missing}개 미완료` : ''}`;
         $id('embedding-retry').disabled = working || !embeddingKey() || coverage.total === 0 || coverage.missing === 0;
@@ -2816,11 +2884,27 @@ function addWandButton() {
 
 async function main() {
     const ctx = context();
-    await initializeFileStorage();
+    await Promise.all([initializeFileStorage(), refreshSceneConnections()]);
+    if (!globalThis.SceneLogHundredlogDiagnostics) {
+        globalThis.SceneLogHundredlogDiagnostics = Object.freeze({
+            report: () => diagnosticReport(diagnosticSnapshot()),
+        });
+        subscribeDiagnostics(() => globalThis.dispatchEvent(new Event('scenelog-100log-diagnostics')));
+    }
+    globalThis.dispatchEvent(new Event('scenelog-100log-diagnostics'));
+    globalThis.addEventListener?.('focus', () => {
+        const jevWasSaved = sceneKeySaved(jevProvider());
+        const embeddingWasSaved = sceneKeySaved(embeddingProvider());
+        void refreshSceneConnections().then(() => {
+            if ($id('key') && !jevWasSaved && sceneKeySaved(jevProvider())) $id('key').value = '';
+            if ($id('embedding-key') && !embeddingWasSaved && sceneKeySaved(embeddingProvider())) $id('embedding-key').value = '';
+            render();
+        });
+    });
     installMemoryHooks(ctx);
     if ($id('key')) { registerDeveloperTitle($id('title')); addWandButton(); return; }
     installStorageHooks(ctx);
-    const response = await diagnosticFetch(new URL('./settings.html?v=1.10.22', import.meta.url), { credentials: 'same-origin' });
+    const response = await diagnosticFetch(new URL('./settings.html?v=1.10.23', import.meta.url), { credentials: 'same-origin' });
     if (!response.ok) throw new Error(`설정 화면 파일을 읽지 못했어요 (${response.status}).`);
     const html = await response.text();
     // Keep the panel mounted for event bindings, but expose it only through the wand.
@@ -2867,9 +2951,11 @@ async function main() {
     }
     function loadEmbeddingKeyUi() {
         if (!$id('embedding-key') || !$id('embedding-state')) return;
-        const key = embeddingKey();
-        $id('embedding-key').value = key;
-        $id('embedding-state').textContent = key ? '키 저장됨 · 연결 확인 필요' : 'API 키를 입력해 주세요';
+        const provider = embeddingProvider();
+        const key = legacyEmbeddingKey(provider);
+        $id('embedding-key').value = sceneKeySaved(provider) ? '' : key;
+        $id('embedding-state').textContent = sceneKeySaved(provider) ? '씬로그에서 키 관리 · 연결 확인 가능'
+            : key ? '기존 키 저장됨 · 연결 확인으로 씬로그에 이관' : 'API 키를 입력해 주세요';
         embeddingError();
     }
     $id('embedding-provider')?.addEventListener('change', (event) => {
@@ -2884,19 +2970,27 @@ async function main() {
         try {
             const value = $id('embedding-key').value.trim();
             const storage = `${EMBEDDING_KEY_PREFIX}${embeddingProvider()}`;
-            if (value) localStorage.setItem(storage, value); else localStorage.removeItem(storage);
+            if (!sceneProviders) {
+                if (value) localStorage.setItem(storage, value);
+                else localStorage.removeItem(storage);
+            }
             $id('embedding-state').textContent = value ? '키 저장됨 · 연결 확인 필요' : 'API 키를 입력해 주세요';
         } catch (diagnosticCaughtError) { diagnosticError('기타', diagnosticCaughtError, { site: 2184 }); status('이 브라우저에 임베딩 키를 저장하지 못했어요.'); }
     });
     $id('embedding-test')?.addEventListener('click', async () => {
         try {
+            const provider = embeddingProvider();
             const key = $id('embedding-key').value.trim();
-            if (!key) throw new Error('임베딩 API 키를 입력해 주세요.');
-            localStorage.setItem(`${EMBEDDING_KEY_PREFIX}${embeddingProvider()}`, key);
+            const server = sceneProviders?.[provider];
+            if (!key && !sceneKeySaved(provider)) throw new Error('임베딩 API 키를 입력해 주세요.');
+            const migration = server && !server.unavailable && key ? await importSceneKey(provider, key) : null;
+            if (!sceneKeySaved(provider)) localStorage.setItem(`${EMBEDDING_KEY_PREFIX}${provider}`, key);
+            if (sceneKeySaved(provider)) $id('embedding-key').value = '';
             busy = true; render();
             $id('embedding-state').textContent = `${embeddingLabel()} 연결 확인 중…`;
             const [vector] = await requestEmbeddings(['현재 장면에 필요한 최근 규칙 검색'], 'RETRIEVAL_QUERY');
             if (!Array.isArray(vector) || vector.length < 8) throw new Error('임베딩 테스트 결과를 확인할 수 없어요.');
+            if (migration?.matches) removeMigratedKey(`${EMBEDDING_KEY_PREFIX}${provider}`, key);
             const facts = data(false)?.facts.filter((fact) => fact.active && isCurrent(fact)) ?? [];
             if (facts.length) await ensureFactEmbeddings(facts);
             $id('embedding-state').textContent = `${embeddingLabel()} 연결됨`;
@@ -2956,8 +3050,14 @@ async function main() {
         status('개발자 모드를 잠갔어요. 설정값은 그대로 유지돼요.');
     });
     loadEmbeddingKeyUi();
-    if ($id('key')) $id('key').value = apiKey();
-    if ($id('server')) $id('server').textContent = apiKey() ? '키 저장됨 · 연결 확인 필요' : 'API 키를 입력해 주세요';
+    function loadJevKeyUi() {
+        const provider = jevProvider();
+        const key = legacyJevKey(provider);
+        if ($id('key')) $id('key').value = sceneKeySaved(provider) ? '' : key;
+        if ($id('server')) $id('server').textContent = sceneKeySaved(provider) ? '씬로그에서 키 관리 · 연결 확인 가능'
+            : key ? '기존 키 저장됨 · 연결 확인으로 씬로그에 이관' : 'API 키를 입력해 주세요';
+    }
+    loadJevKeyUi();
     function connectionError(message = '') {
         const element = $id('connection-error');
         if (!element) return;
@@ -2967,10 +3067,8 @@ async function main() {
     $id('jev-provider')?.addEventListener('change', (event) => {
         stopReviewJob();
         settings().jevProvider = event.target.value === 'nanogpt' ? 'nanogpt' : 'typesafe';
-        const key = apiKey();
-        if (!key) settings().reviewEnabled = false;
-        $id('key').value = key;
-        $id('server').textContent = key ? '키 저장됨 · 연결 확인 필요' : 'API 키를 입력해 주세요';
+        if (!apiKey()) settings().reviewEnabled = false;
+        loadJevKeyUi();
         connectionError();
         scheduleStorageSave(); render();
         status(jevProvider() === 'nanogpt' ? 'NanoGPT 제브로 변경했어요. NanoGPT API 키를 입력하고 연결을 확인해 주세요.' : 'TypeSafe 제브로 변경했어요. TypeSafe API 키를 입력하고 연결을 확인해 주세요.');
@@ -2982,6 +3080,10 @@ async function main() {
     $id('key')?.addEventListener('change', () => {
         try {
             const value = $id('key').value.trim();
+            if (sceneProviders) {
+                $id('server').textContent = '연결 확인으로 씬로그에 키를 저장해요.';
+                return;
+            }
             if (value) localStorage.setItem(jevKeyStorage(), value);
             else {
                 localStorage.removeItem(jevKeyStorage());
@@ -2994,15 +3096,24 @@ async function main() {
         const testedProvider = jevProvider();
         try {
             const value = $id('key').value.trim();
-            if (!value) throw new Error('API 키를 입력해 주세요.');
-            localStorage.setItem(jevKeyStorage(), value);
+            if (!value && !sceneKeySaved(testedProvider) && !sceneProviders?.[testedProvider]?.shared) throw new Error('API 키를 입력해 주세요.');
+            const migration = sceneProviders && (!sceneKeySaved(testedProvider) || value)
+                ? await importSceneKey(testedProvider, value) : null;
+            if (!sceneKeySaved(testedProvider)) localStorage.setItem(jevKeyStorage(testedProvider), value);
+            if (jevProvider() !== testedProvider) return;
+            if (sceneKeySaved(testedProvider)) $id('key').value = '';
             $id('server').textContent = 'Jev 연결 확인 중…';
             const result = await requestJev('The sky is blue.', { test: { type: 'noul', instructions: 'Does the sentence state a color of the sky?' } });
             if (jevProvider() !== testedProvider) return;
             if (result.answers.test?.type !== 'noul') throw new Error('Jev 테스트 응답 형식이 맞지 않아요.');
+            if (migration?.matches) {
+                removeMigratedKey(jevKeyStorage(testedProvider), value);
+                if (testedProvider === 'typesafe') removeMigratedKey(LEGACY_KEY_STORAGE, value);
+            }
             $id('server').textContent = 'Jev 연결됨';
             connectionError();
             status(`Jev에 연결됐어요 (${lastJevTransport}).`);
+            render();
         } catch (error) { diagnosticError('기타', error, { site: 2286 });
             if (jevProvider() !== testedProvider) return;
             $id('server').textContent = '연결 실패';
@@ -3168,6 +3279,3 @@ if (appReady) {
 } else {
     void main().catch((error) => diagnosticError('초기화', error, { site: 2437 }));
 }
-
-
-

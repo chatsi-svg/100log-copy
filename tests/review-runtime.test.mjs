@@ -63,7 +63,7 @@ function harness(handler) {
     const sandbox={initializeFileStorage:async()=>{},fileStorage:{refresh:async()=>{},save:async()=>{},error:null},storageNotice(){},scheduleStorageSave(){},forgetFactCopies,...continuity,messageSignature,AbortController,structuredClone,URL,
         sourceChatId:()=> 'chat-a',activeCollectionJob:null,translationBackgroundSafe:false,activeReviewJob:null,nativeReview:null,
         memoryScopeChanging:false,memoryHooksInstalled:false,extracting:false,translating:false,apiKey:()=> 'fake-key',context:()=>ctx,chatKey:c=>c.chatId,
-        settings:()=>({autoMemory:true,reviewEnabled:true}),queueSourceMutation(){},
+        settings:()=>({autoMemory:true,reviewEnabled:true}),queueSourceMutation(){},sceneKeySaved:()=>false,sceneProviders:null,
         traceGeneration:async(_stage,action)=>{const result=await action();if(!result?.trim())throw Error('빈 응답');return result;},
         chatState:v=>(v.chatState??={}),renderReviewReport(){},diagnostic(){},diagnosticError(){},traceDiagnostic:async(_s,a)=>a(),
         diagnosticFetch:(...args)=>sandbox.fetch(...args),ST_JEV_ROUTE:'/relay',JEV_URL:'https://example.invalid/jev',ST_STRIP:[],lastJevTransport:'',
@@ -1095,6 +1095,7 @@ test('provider UI switches, saves, tests and deletes only the selected service k
     const elements = new Map();
     const element = id => { if (!elements.has(id)) elements.set(id, { value: '', addEventListener(event, fn) { this[event] = fn; } }); return elements.get(id); };
     Object.assign(h.sandbox, { $id: element, connectionError() {} });
+    vm.runInContext(source.slice(source.indexOf('    function loadJevKeyUi() {'), source.indexOf('    loadJevKeyUi();')), h.sandbox);
     vm.runInContext(source.slice(source.indexOf("    $id('jev-provider')?.addEventListener"), source.indexOf("    $id('add')?.addEventListener")), h.sandbox);
     keys.delete('nano-key');
     element('jev-provider').change({ target: { value: 'nanogpt' } });
@@ -1111,4 +1112,22 @@ test('provider UI switches, saves, tests and deletes only the selected service k
     element('jev-provider').change({ target: { value: 'typesafe' } });
     assert.equal(element('key').value, 'typesafe-secret');
     element('clearkey').click(); assert.equal(keys.has('typesafe-key'), false); assert.equal(keys.has('legacy-key'), false);
+});
+
+test('server-backed JEV requests send provider and questions without a browser credential', async () => {
+    const h = harness(() => { throw new Error('Direct transport must not run'); });
+    installServiceKeys(h, 'nanogpt');
+    h.sandbox.sceneKeySaved = () => true;
+    const calls = [];
+    h.sandbox.sceneConnection = async (route, body) => {
+        calls.push({ route, body });
+        return reply();
+    };
+    await h.sandbox.requestJev('server state', questions);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].route, 'jev');
+    assert.equal(calls[0].body.provider, 'nanogpt');
+    assert.equal(calls[0].body.state, 'server state');
+    assert.equal(JSON.stringify(calls).includes('secret'), false);
+    assert.equal(h.requests.length, 0);
 });
